@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.5] - 2026-12-30
+
 ### :boom: Behavior changes
 
 These changes affect the result for some uncommon characters. A credential created by a previous version of this library from a user name or password that contains them could stop matching, and may need to be reset.
@@ -29,6 +31,15 @@ These changes affect the result for some uncommon characters. A credential creat
 
 - Avoid the normalization of US-ASCII strings, and don't normalize twice.
 - Reduce the number of table lookups.
+
+### :building_construction: Infrastructure & Build
+
+- Build and test with JDK 21 and 25, each one has a different version of Unicode.
+- Upgraded Maven to 3.10.3 and Maven Wrapper to 3.4.0.
+
+### :ghost: Maintenance
+
+- Updated project dependencies and Maven plugins to their latest stable versions.
 
 ## [2.4] - 2026-06-04
 
@@ -117,4 +128,5 @@ These changes affect the result for some uncommon characters. A credential creat
 [2.2]: https://github.com/ongres/stringprep/compare/2.1...2.2
 [2.3]: https://github.com/ongres/stringprep/compare/2.2...2.3
 [2.4]: https://github.com/ongres/stringprep/compare/2.3...2.4
-[Unreleased]: https://github.com/ongres/stringprep/compare/2.4...main
+[2.5]: https://github.com/ongres/stringprep/compare/2.4...2.5
+[Unreleased]: https://github.com/ongres/stringprep/compare/2.5...main
