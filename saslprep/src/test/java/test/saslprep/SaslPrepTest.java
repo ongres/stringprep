@@ -167,7 +167,7 @@ class SaslPrepTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = { "\u200B\u200C\u200D\u034F", "\uFEFF" })
+  @ValueSource(strings = { "\u200C\u200D\u034F", "\uFEFF" })
   @EmptySource
   void testEmptyMap(String string) {
     String stored = saslPrep.prepareStored(string);

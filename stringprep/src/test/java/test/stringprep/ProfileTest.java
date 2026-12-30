@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Set;
@@ -54,7 +55,7 @@ class ProfileTest {
   }
 
   @ParameterizedTest
-  @CsvSource(value = {"℻,FAX", "⑳,20", "㎓,GHz", "A\u00ADD ⑳,AD 20"})
+  @CsvSource(value = {"℡,TEL", "⑳,20", "㎓,GHz", "A\u00ADD ⑳,AD 20"})
   void testNormKcOptions(String value, String expected) {
     Profile profile = () -> EnumSet.of(Option.NORMALIZE_KC, Option.MAP_TO_NOTHING);
     char[] valueChars = value.toCharArray();
@@ -113,6 +114,99 @@ class ProfileTest {
     char[] example1 = "xabcydefz".toCharArray();
     assertArrayEquals("xabcyabcabcabcz".toCharArray(), profile.prepareStored(example1));
     assertArrayEquals("xabcyabcabcabcz".toCharArray(), profile.prepareQuery(example1));
+  }
+
+  @Test
+  void testAdditionalMappingPrecedence() {
+    Profile profile = new Profile() {
+      @Override
+      public Set<Option> profile() {
+        return EnumSet.of(Option.ADDITIONAL_MAPPING, Option.MAP_TO_NOTHING, Option.CASE_FOLD_NFKC,
+            Option.NORMALIZE_KC);
+      }
+
+      @Override
+      public int[] additionalMappingTable(int codePoint) {
+        switch (codePoint) {
+          case 0x3002: // IDEOGRAPHIC FULL STOP
+            return new int[] {'.'};
+          case 0x00AD: // SOFT HYPHEN, also in B.1
+            return new int[] {'-'};
+          case 'X': // Removed
+            return new int[0];
+          case 'Y': // The result is not mapped again
+            return new int[] {'Z', 0x200B};
+          default:
+            return new int[] {codePoint};
+        }
+      }
+    };
+    assertEquals("iqn.com-aZ\u200B", profile.prepareStored("IQN\u3002CO\u200CM\u00ADXAY"));
+  }
+
+  @Test
+  void testCaseFoldNfkc() {
+    Profile profile = () -> EnumSet.of(Option.CASE_FOLD_NFKC, Option.NORMALIZE_KC);
+    assertEquals("strasse", profile.prepareStored("STRA\u00DFE"));
+    assertEquals("\u03B0", profile.prepareStored("\u1FE3"));
+    // Only in B.2: characters that need a mapping for the later NFKC
+    assertEquals("\u03C5", profile.prepareStored("\u03D2"));
+    assertEquals("hpa", profile.prepareStored("\u3371"));
+    assertEquals("\uD801\uDC28", profile.prepareStored("\uD801\uDC00"));
+  }
+
+  @Test
+  void testCaseFoldNoNormalization() {
+    Profile profile = () -> EnumSet.of(Option.CASE_FOLD_NO_NORMALIZATION);
+    assertEquals("strasse", profile.prepareStored("STRA\u00DFE"));
+    assertEquals("\u03C5\u0308\u0301", profile.prepareStored("\u1FE3"));
+    assertEquals("\u3371\u03D2", profile.prepareStored("\u3371\u03D2"));
+  }
+
+  @Test
+  void testCaseFoldWithoutItsNormalizationOption() {
+    Profile nfkc = () -> EnumSet.of(Option.CASE_FOLD_NFKC);
+    assertEquals("ADMIN", nfkc.prepareStored("ADMIN"));
+    Profile none = () -> EnumSet.of(Option.CASE_FOLD_NO_NORMALIZATION, Option.NORMALIZE_KC);
+    assertEquals("ADMIN", none.prepareStored("ADMIN"));
+  }
+
+  @Test
+  void testEmptyOptionsCollection() {
+    Profile profile = Collections::emptySet;
+    assertEquals("A\u00AD", profile.prepareStored("A\u00AD"));
+  }
+
+  @Test
+  void testNullOptions() {
+    Profile profile = () -> null;
+    assertThrows(NullPointerException.class, () -> profile.prepareStored("a"));
+  }
+
+  @Test
+  void testSurrogatesAreNotJoined() {
+    Profile profile = () -> EnumSet.of(Option.MAP_TO_NOTHING, Option.FORBID_SURROGATE);
+    String split = "\uD801\u00AD\uDC00";
+    IllegalArgumentException stored =
+        assertThrows(IllegalArgumentException.class, () -> profile.prepareStored(split));
+    assertEquals("Prohibited surrogate code point \"0xD801\"", stored.getMessage());
+    assertThrows(IllegalArgumentException.class, () -> profile.prepareQuery(split));
+    assertEquals("\uD801\uDC00", profile.prepareStored("\uD801\uDC00"));
+  }
+
+  @Test
+  void testBidiSupplementary() {
+    // U+1D7CE MATHEMATICAL BOLD DIGIT ZERO has neither the property RorAL nor L
+    Profile profile = () -> EnumSet.of(Option.CHECK_BIDI);
+    String digit = new String(Character.toChars(0x1D7CE));
+    assertThrows(IllegalArgumentException.class, () -> profile.prepareStored("\u05D0" + digit));
+    assertThrows(IllegalArgumentException.class, () -> profile.prepareStored(digit + "\u05D0"));
+    assertEquals("\u05D0" + digit + "\u05D0", profile.prepareStored("\u05D0" + digit + "\u05D0"));
+    // U+1D400 MATHEMATICAL BOLD CAPITAL A has the property L
+    String letter = new String(Character.toChars(0x1D400));
+    IllegalArgumentException mixed = assertThrows(IllegalArgumentException.class,
+        () -> profile.prepareStored("\u05D0" + letter + "\u05D0"));
+    assertEquals("Prohibited string with RandALCat and LCat", mixed.getMessage());
   }
 
   @ParameterizedTest

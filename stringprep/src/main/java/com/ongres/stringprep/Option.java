@@ -18,14 +18,23 @@ public enum Option {
   MAP_TO_NOTHING,
   /**
    * Any additional mapping tables specific to the profile.
+   *
+   * <p>The mapping of the profile takes precedence over {@link #MAP_TO_NOTHING} and the case-folding
+   * options, those are only applied to the code points that the profile doesn't change.
+   *
+   * @see Profile#additionalMappingTable(int)
    */
   ADDITIONAL_MAPPING,
   /**
    * B.2 Mapping for case-folding used with NFKC.
+   *
+   * <p>This option has no effect if {@link #NORMALIZE_KC} is not set.
    */
   CASE_FOLD_NFKC,
   /**
    * B.3 Mapping for case-folding used with no normalization.
+   *
+   * <p>This option has no effect if {@link #NORMALIZE_KC} is set.
    */
   CASE_FOLD_NO_NORMALIZATION,
   /**
@@ -34,6 +43,8 @@ public enum Option {
   NORMALIZE_KC,
   /**
    * Bidirectional tables.
+   *
+   * <p>This option also enables {@link #FORBID_CHANGE_DISPLAY_AND_DEPRECATED}.
    */
   CHECK_BIDI,
   /**
