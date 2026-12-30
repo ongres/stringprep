@@ -5,6 +5,7 @@
 
 package com.ongres.nameprep;
 
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Set;
 
@@ -29,7 +30,7 @@ public final class Nameprep implements Profile {
    * Construct an instance of the {@code Nameprep} profile.
    */
   public Nameprep() {
-    this.nameprepProfile = EnumSet.of(
+    this.nameprepProfile = Collections.unmodifiableSet(EnumSet.of(
         Option.MAP_TO_NOTHING, // [StringPrep, B.1]
         Option.CASE_FOLD_NFKC, // [StringPrep, B.2]
         Option.NORMALIZE_KC, // Normalization form KC
@@ -42,7 +43,7 @@ public final class Nameprep implements Profile {
         Option.FORBID_INAPPROPRIATE_FOR_CANON_REP, // [StringPrep, C.7]
         Option.FORBID_CHANGE_DISPLAY_AND_DEPRECATED, // [StringPrep, C.8]
         Option.FORBID_TAGGING, // [StringPrep, C.9]
-        Option.CHECK_BIDI); // Bidirectional Characters
+        Option.CHECK_BIDI)); // Bidirectional Characters
   }
 
   @Override
