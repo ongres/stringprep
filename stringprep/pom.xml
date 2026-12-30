@@ -13,6 +13,21 @@
   <name>Stringprep (RFC 3454)</name>
   <description>Preparation of Internationalized Strings ("stringprep")</description>
 
+  <build>
+    <testResources>
+      <testResource>
+        <directory>${project.basedir}/src/test/resources</directory>
+      </testResource>
+      <!-- Tables of the RFC 3454, to check the generated code -->
+      <testResource>
+        <directory>${project.basedir}/../codegen/src/main/resources</directory>
+        <includes>
+          <include>rfcs/*.txt</include>
+        </includes>
+      </testResource>
+    </testResources>
+  </build>
+
   <profiles>
     <profile>
       <id>codegen</id>
