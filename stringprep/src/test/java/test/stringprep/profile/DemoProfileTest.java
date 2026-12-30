@@ -7,7 +7,6 @@ package test.stringprep.profile;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -26,19 +25,15 @@ class DemoProfileTest {
   @Test
   void lowercaseNoAnnotation() {
     Profile profile = new CaseFoldNoAnnotation();
-    char[] prepareStored = profile.prepareStored("Admin-EXAMPLE.com:9999".toCharArray());
-    for (char i : prepareStored) {
-      assertFalse(Character.isUpperCase(i));
-    }
+    assertEquals("admin-example.com:9999", profile.prepareStored("Admin-EXAMPLE.com:9999"));
+    assertEquals("strasse", profile.prepareStored("Stra\u00DFe"));
   }
 
   @Test
   void lowercaseAnnotation() {
     Profile profile = new CaseFoldAnnotation();
-    char[] prepareStored = profile.prepareStored("Admin-EXAMPLE.com:9999".toCharArray());
-    for (char i : prepareStored) {
-      assertFalse(Character.isUpperCase(i));
-    }
+    assertEquals("admin-example.com:9999", profile.prepareStored("Admin-EXAMPLE.com:9999"));
+    assertEquals("strasse", profile.prepareStored("Stra\u00DFe"));
   }
 
   @Test

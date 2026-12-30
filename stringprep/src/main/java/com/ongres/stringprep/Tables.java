@@ -25,6 +25,9 @@ public final class Tables {
    * @see <a href="https://tools.ietf.org/html/rfc3454#appendix-A.1">RFC 3454, Appendix A.1</a>
    */
   public static boolean unassignedCodePoints(int codePoint) {
+    if (codePoint < 0x0221) {
+      return false; // Fast path, the ranges are sorted
+    }
     return codePoint == 0x0221
         || (codePoint >= 0x0234 && codePoint <= 0x024F)
         || (codePoint >= 0x02AE && codePoint <= 0x02AF)

@@ -17,6 +17,7 @@ import com.ongres.nameprep.Nameprep;
 import com.ongres.stringprep.Option;
 import com.ongres.stringprep.Profile;
 import com.ongres.stringprep.Stringprep;
+import com.ongres.stringprep.Tables;
 import org.junit.jupiter.api.Test;
 
 class NameprepTest {
@@ -137,10 +138,57 @@ class NameprepTest {
   void unassigned() {
     String withUnassignedChar = "a\u0588\u0380b";
     assertEquals(withUnassignedChar, nameprep.prepareQuery(withUnassignedChar));
-    try {
-      nameprep.prepareStored(withUnassignedChar);
-    } catch (IllegalArgumentException e) {
-      assertEquals("Unassigned code point \"0x0588\"", e.getMessage());
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> nameprep.prepareStored(withUnassignedChar));
+    assertEquals("Unassigned code point \"0x0588\"", e.getMessage());
+  }
+
+  @Test
+  void unassignedIsNotNormalized() {
+    // U+1D31 is assigned since Unicode 4.0, and its NFKC is "E", in uppercase
+    String domain = "\u1D31xample.com";
+    assertThrows(IllegalArgumentException.class, () -> nameprep.prepareStored(domain));
+    assertEquals(domain, nameprep.prepareQuery(domain));
+  }
+
+  @Test
+  void isIdempotent() {
+    for (int cp = Character.MIN_CODE_POINT; cp <= Character.MAX_CODE_POINT; cp++) {
+      String query;
+      try {
+        query = nameprep.prepareQuery(new String(Character.toChars(cp)));
+      } catch (IllegalArgumentException e) {
+        continue; // Prohibited
+      }
+      assertEquals(query, nameprep.prepareQuery(query), Integer.toHexString(cp));
+      if (!Tables.unassignedCodePoints(cp)) {
+        assertEquals(query, nameprep.prepareStored(query), Integer.toHexString(cp));
+      }
     }
+  }
+
+  @Test
+  void caseFolding() {
+    assertEquals("strasse", nameprep.prepareStored("Stra\u00DFe"));
+    assertEquals("hpa", nameprep.prepareStored("\u3371"));
+    assertEquals("\uD801\uDC28", nameprep.prepareStored("\uD801\uDC00"));
+  }
+
+  @Test
+  void surrogatesAreNotJoined() {
+    assertThrows(IllegalArgumentException.class,
+        () -> nameprep.prepareQuery("\uD801\u00AD\uDC00"));
+  }
+
+  @Test
+  void mappedToNothing() {
+    assertEquals("ab", nameprep.prepareStored("a\u200Bb"));
+    assertEquals("", nameprep.prepareStored("\u200B\u00AD"));
+  }
+
+  @Test
+  void profileCannotBeModified() {
+    assertThrows(UnsupportedOperationException.class,
+        () -> nameprep.profile().remove(Option.CASE_FOLD_NFKC));
   }
 }

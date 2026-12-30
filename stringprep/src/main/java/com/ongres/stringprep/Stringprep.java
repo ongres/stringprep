@@ -22,6 +22,10 @@ import java.util.function.IntPredicate;
  */
 public final class Stringprep {
 
+  private static final char LAST_ASCII = 0x7F;
+  private static final String UNASSIGNED_MESSAGE = "Unassigned code point";
+  private static final String SURROGATE_MESSAGE = "Prohibited surrogate code point";
+
   private final Profile profile;
   private final Set<Option> options;
   private final boolean forbidUnassigned;
@@ -39,7 +43,9 @@ public final class Stringprep {
   Stringprep(Profile profile, boolean storedStrings) {
     this.profile = Objects.requireNonNull(profile);
     this.forbidUnassigned = storedStrings;
-    this.options = EnumSet.copyOf(Objects.requireNonNull(profile.profile()));
+    // Not EnumSet.copyOf, it rejects an empty collection that is not itself an EnumSet
+    this.options = EnumSet.noneOf(Option.class);
+    this.options.addAll(Objects.requireNonNull(profile.profile()));
     if (options.contains(Option.CHECK_BIDI) && !options.contains(Option.FORBID_CHANGE_DISPLAY_AND_DEPRECATED)) {
       this.options.add(Option.FORBID_CHANGE_DISPLAY_AND_DEPRECATED);
     }
@@ -85,9 +91,10 @@ public final class Stringprep {
    *
    * @param string to prepare.
    *
-   * @return The prepared string following the options of the profile.
-   * @throws IllegalArgumentException if there are prohibited or bidi characters depending on the
-   *         profile used.
+   * @return The prepared string following the options of the profile, it's empty if all the
+   *         characters are mapped to nothing.
+   * @throws IllegalArgumentException if there are prohibited, unassigned or bidi characters
+   *         depending on the profile used.
    * @throws NullPointerException if {@code string} is {@code null}.
    */
   char[] prepare(final char[] string) {
@@ -98,35 +105,35 @@ public final class Stringprep {
 
     // 1) Map -- For each character in the input, check if it has a mapping
     // and, if so, replace it with its mapping.
-    char[] value = map(string);
+    return prepareMapped(map(string));
+  }
 
-    // 2) Normalize -- Possibly normalize the result of step 1 using Unicode
-    // normalization.
-    if (options.contains(Option.NORMALIZE_KC)) {
-      CharBuffer wrap = CharBuffer.wrap(value);
-      if (!Normalizer.isNormalized(wrap, Normalizer.Form.NFKC)) {
-        char[] normalized = Normalizer.normalize(wrap, Normalizer.Form.NFKC).toCharArray();
+  /**
+   * Do the steps that follow the mapping.
+   *
+   * @param mapped result of the mapping step. This method takes ownership of the array, it's zeroed
+   *        out unless it's the one returned.
+   * @return The prepared string.
+   */
+  char[] prepareMapped(final char[] mapped) {
+    char[] value = mapped;
+    boolean prepared = false;
+    try {
+      // 2) Normalize -- Possibly normalize the result of step 1 using Unicode
+      // normalization.
+      if (options.contains(Option.NORMALIZE_KC) && !isAscii(value)) {
+        char[] normalized = normalize(value);
         Arrays.fill(value, '\0');
         value = normalized;
       }
-    }
-
-    // The mapping/normalization removed all chars, return the empty string.
-    if (value.length == 0) {
-      return value;
-    }
-
-    boolean firstRandAlCat = Tables.bidirectionalPropertyRorAL(Character.codePointAt(value, 0));
-    boolean lastRandAlCat = Tables.bidirectionalPropertyRorAL(Character.codePointBefore(value, value.length));
-    boolean containsRandAlCat = false;
-    boolean containsLcat = false;
-    int codePoint;
-    for (int i = 0; i < value.length; i += Character.charCount(codePoint)) {
-      codePoint = Character.codePointAt(value, i);
 
       // 3) Prohibit -- Check for any characters that are not allowed in the
       // output. If any are found, return an error.
-      prohibitedOutput(codePoint);
+      int codePoint;
+      for (int i = 0; i < value.length; i += Character.charCount(codePoint)) {
+        codePoint = Character.codePointAt(value, i);
+        prohibitedOutput(codePoint);
+      }
 
       // 4) Check bidi -- Possibly check for right-to-left characters, and if
       // any are found, make sure that the whole string satisfies the
@@ -134,37 +141,34 @@ public final class Stringprep {
       // satisfy the requirements for bidirectional strings, return an
       // error.
       if (options.contains(Option.CHECK_BIDI)) {
-        // 1) The characters in section 5.8 MUST be prohibited.
-        // Option.FORBID_CHANGE_DISPLAY_AND_DEPRECATED
+        checkBidi(value);
+      }
 
-        if (Tables.bidirectionalPropertyRorAL(codePoint)) {
-          containsRandAlCat = true;
-        }
-        if (Tables.bidirectionalPropertyL(codePoint)) {
-          containsLcat = true;
-        }
-        // 2) If a string contains any RandALCat character,
-        // the string MUST NOT contain any LCat character.
-        if (containsRandAlCat && containsLcat) {
-          throw new IllegalArgumentException("Prohibited string with RandALCat and LCat");
-        }
-        // 3) If a string contains any RandALCat character, a RandALCat
-        // character MUST be the first character of the string, and a
-        // RandALCat character MUST be the last character of the string.
-        if (containsRandAlCat && !(firstRandAlCat && lastRandAlCat)) {
-          throw new IllegalArgumentException(
-              "RandALCat character is not the first and the last character");
-        }
+      prepared = true;
+      return value;
+    } finally {
+      if (!prepared) {
+        // The string was rejected, don't leave a copy of it in memory.
+        Arrays.fill(value, '\0');
       }
     }
-
-    return value;
   }
 
   private char[] map(char[] string) {
     try (SecureStringBuilder mapping = new SecureStringBuilder(string.length + 16)) {
       for (int codePoint, i = 0; i < string.length; i += Character.charCount(codePoint)) {
         codePoint = Character.codePointAt(string, i);
+        prohibitedInput(codePoint);
+
+        // - Any additional mapping tables specific to the profile. A profile can
+        // alter the mapping tables of appendix B, so its mapping goes first.
+        if (options.contains(Option.ADDITIONAL_MAPPING)) {
+          int[] mapped = profile.additionalMappingTable(codePoint);
+          if (mapped.length != 1 || mapped[0] != codePoint) {
+            appendAll(mapping, mapped);
+            continue;
+          }
+        }
 
         if (options.contains(Option.MAP_TO_NOTHING) && Tables.mapToNothing(codePoint)) { // NOPMD
           // The following characters are simply deleted from the input (that is,
@@ -174,26 +178,116 @@ public final class Stringprep {
         } else if (options.contains(Option.NORMALIZE_KC) && options.contains(Option.CASE_FOLD_NFKC)) {
           // appendix B.2 is for profiles that also use Unicode
           // normalization form KC
-          for (int cp : Tables.mapWithNfkc(codePoint)) {
-            mapping.appendCodePoint(cp);
-          }
+          appendAll(mapping, Tables.mapWithNfkc(codePoint));
         } else if (!options.contains(Option.NORMALIZE_KC) && options.contains(Option.CASE_FOLD_NO_NORMALIZATION)) {
           // while appendix B.3 is for profiles that do
           // not use Unicode normalization
-          for (int cp : Tables.mapWithoutNormalization(codePoint)) {
-            mapping.appendCodePoint(cp);
-          }
-        } else if (options.contains(Option.ADDITIONAL_MAPPING)) {
-          // - Any additional mapping tables specific to the profile
-          for (int cp : profile.additionalMappingTable(codePoint)) {
-            mapping.appendCodePoint(cp);
-          }
+          appendAll(mapping, Tables.mapWithoutNormalization(codePoint));
         } else {
           mapping.appendCodePoint(codePoint);
         }
       }
       return mapping.toCharArray();
     }
+  }
+
+  private static void appendAll(SecureStringBuilder builder, int[] codePoints) {
+    for (int codePoint : codePoints) {
+      builder.appendCodePoint(codePoint);
+    }
+  }
+
+  /**
+   * Checks that must be done on the input, because the next steps can hide the character.
+   *
+   * <p>{@link Normalizer} uses the Unicode version of the running JDK, but stringprep is defined on
+   * Unicode 3.2. A code point that was unassigned in 3.2 could be normalized, or mapped by the
+   * profile, to an assigned one, and the check of the output would never see it.
+   *
+   * <p>In the same way, two unpaired surrogates become a valid pair if the characters between them
+   * are mapped to nothing.
+   */
+  private void prohibitedInput(int codePoint) {
+    checkProhibited(forbidUnassigned,
+        Tables::unassignedCodePoints, codePoint, UNASSIGNED_MESSAGE);
+    checkProhibited(options.contains(Option.FORBID_SURROGATE),
+        Tables::prohibitionSurrogateCodes, codePoint, SURROGATE_MESSAGE);
+  }
+
+  private static boolean isAscii(char[] value) {
+    for (char c : value) {
+      if (c > LAST_ASCII) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Normalize with form KC only the code points assigned in Unicode 3.2.
+   *
+   * <p>The unassigned code points, only present in "queries", are copied as they are and nothing is
+   * reordered or composed across them, that's how a Unicode 3.2 normalizer handles them. The
+   * normalization of the assigned code points is stable, so the result doesn't depend on the Unicode
+   * version of the running JDK.
+   */
+  private static char[] normalize(char[] value) {
+    try (SecureStringBuilder normalized = new SecureStringBuilder(value.length + 16)) {
+      int start = 0;
+      for (int codePoint, i = 0; i < value.length; i += Character.charCount(codePoint)) {
+        codePoint = Character.codePointAt(value, i);
+        if (Tables.unassignedCodePoints(codePoint)) {
+          appendNormalized(normalized, value, start, i);
+          normalized.appendCodePoint(codePoint);
+          start = i + Character.charCount(codePoint);
+        }
+      }
+      appendNormalized(normalized, value, start, value.length);
+      return normalized.toCharArray();
+    }
+  }
+
+  private static void appendNormalized(SecureStringBuilder builder, char[] value, int start, int end) {
+    if (start < end) {
+      String normalized = Normalizer.normalize(CharBuffer.wrap(value, start, end - start),
+          Normalizer.Form.NFKC);
+      for (int codePoint, i = 0; i < normalized.length(); i += Character.charCount(codePoint)) {
+        codePoint = normalized.codePointAt(i);
+        builder.appendCodePoint(codePoint);
+      }
+    }
+  }
+
+  private static void checkBidi(char[] value) {
+    // 1) The characters in section 5.8 MUST be prohibited.
+    // Option.FORBID_CHANGE_DISPLAY_AND_DEPRECATED
+
+    if (!contains(value, Tables::bidirectionalPropertyRorAL)) {
+      return;
+    }
+    // 2) If a string contains any RandALCat character,
+    // the string MUST NOT contain any LCat character.
+    if (contains(value, Tables::bidirectionalPropertyL)) {
+      throw new IllegalArgumentException("Prohibited string with RandALCat and LCat");
+    }
+    // 3) If a string contains any RandALCat character, a RandALCat
+    // character MUST be the first character of the string, and a
+    // RandALCat character MUST be the last character of the string.
+    if (!Tables.bidirectionalPropertyRorAL(Character.codePointAt(value, 0))
+        || !Tables.bidirectionalPropertyRorAL(Character.codePointBefore(value, value.length))) {
+      throw new IllegalArgumentException(
+          "RandALCat character is not the first and the last character");
+    }
+  }
+
+  private static boolean contains(char[] value, IntPredicate table) {
+    for (int codePoint, i = 0; i < value.length; i += Character.charCount(codePoint)) {
+      codePoint = Character.codePointAt(value, i);
+      if (table.test(codePoint)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private void prohibitedOutput(int codePoint) {
@@ -215,7 +309,7 @@ public final class Stringprep {
     checkProhibited(options.contains(Option.FORBID_NON_CHARACTER),
         Tables::prohibitionNonCharacterCodePoints, codePoint, "Prohibited non-character code point");
     checkProhibited(options.contains(Option.FORBID_SURROGATE),
-        Tables::prohibitionSurrogateCodes, codePoint, "Prohibited surrogate code point");
+        Tables::prohibitionSurrogateCodes, codePoint, SURROGATE_MESSAGE);
     checkProhibited(options.contains(Option.FORBID_INAPPROPRIATE_FOR_PLAIN_TEXT),
         Tables::prohibitionInappropriatePlainText, codePoint, "Prohibited plain text code point");
     checkProhibited(options.contains(Option.FORBID_INAPPROPRIATE_FOR_CANON_REP),
@@ -231,7 +325,7 @@ public final class Stringprep {
     // points. Queries for matching strings MAY contain unassigned code
     // points.
     checkProhibited(forbidUnassigned,
-        Tables::unassignedCodePoints, codePoint, "Unassigned code point");
+        Tables::unassignedCodePoints, codePoint, UNASSIGNED_MESSAGE);
   }
 
   private static void checkProhibited(boolean forbid, IntPredicate tableCheck, int codePoint,

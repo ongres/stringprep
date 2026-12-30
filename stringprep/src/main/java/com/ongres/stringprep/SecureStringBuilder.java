@@ -77,6 +77,13 @@ final class SecureStringBuilder implements AutoCloseable {
   }
 
   /**
+   * Internal buffer, only visible to test that it's wiped.
+   */
+  char[] internalBuffer() {
+    return buffer; //NOPMD
+  }
+
+  /**
    * Extracts a copy of the current buffer sized exactly to the appended content.
    *
    * <p><b>Security Warning:</b> This method allocates a <i>new</i> array containing the

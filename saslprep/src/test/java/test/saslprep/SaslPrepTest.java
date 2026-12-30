@@ -5,8 +5,10 @@
 
 package test.saslprep;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -20,6 +22,7 @@ import com.ongres.saslprep.SASLprep;
 import com.ongres.stringprep.Option;
 import com.ongres.stringprep.Profile;
 import com.ongres.stringprep.Stringprep;
+import com.ongres.stringprep.Tables;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EmptySource;
@@ -107,6 +110,9 @@ class SaslPrepTest {
     assertEquals("a bcde ", saslPrep.prepareStored("a bcde\u2006"));
     assertEquals(" abcde", saslPrep.prepareStored("\u202Fabcde"));
     assertEquals("a bc d e", saslPrep.prepareStored("a\u202Fbc\u3000d\u205Fe"));
+    // It's also in the table B.1 "Commonly mapped to nothing"
+    assertEquals("a b", saslPrep.prepareStored("a\u200Bb"));
+    assertEquals("a b", saslPrep.prepareQuery("a\u200Bb"));
   }
 
   @Test
@@ -159,15 +165,82 @@ class SaslPrepTest {
   void unassigned() {
     String withUnassignedChar = "a\u0588\u0380b";
     assertEquals(withUnassignedChar, saslPrep.prepareQuery(withUnassignedChar));
-    try {
-      saslPrep.prepareStored(withUnassignedChar);
-    } catch (IllegalArgumentException e) {
-      assertEquals("Unassigned code point \"0x0588\"", e.getMessage());
+    IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        () -> saslPrep.prepareStored(withUnassignedChar));
+    assertEquals("Unassigned code point \"0x0588\"", e.getMessage());
+  }
+
+  @Test
+  void unassignedIsNotNormalized() {
+    // U+1F130 is assigned since Unicode 5.2, and its NFKC is "A"
+    String admin = "\uD83C\uDD30dmin";
+    assertThrows(IllegalArgumentException.class, () -> saslPrep.prepareStored(admin));
+    assertEquals(admin, saslPrep.prepareQuery(admin));
+  }
+
+  @Test
+  void prohibitedCharacters() {
+    for (int cp = Character.MIN_CODE_POINT; cp <= Character.MAX_CODE_POINT; cp++) {
+      if (isProhibited(cp) && !isRemovedBeforeTheCheck(cp)) {
+        String value = "a" + new String(Character.toChars(cp)) + "b";
+        String hex = Integer.toHexString(cp);
+        assertThrows(IllegalArgumentException.class, () -> saslPrep.prepareStored(value), hex);
+        assertThrows(IllegalArgumentException.class, () -> saslPrep.prepareQuery(value), hex);
+      }
     }
   }
 
+  @Test
+  void prohibitedCharactersRemovedBeforeTheCheck() {
+    // The prohibition is for the output, see the errata 1812 of the RFC 4013
+    assertEquals("\u00E0b", saslPrep.prepareStored("a\u0340b"));
+    assertEquals("\u00E1b", saslPrep.prepareStored("a\u0341b"));
+    assertEquals("ab", saslPrep.prepareStored("a\u200C\u200D\u2060\uFEFFb"));
+  }
+
+  private static boolean isProhibited(int cp) {
+    return Tables.prohibitionAsciiControl(cp)
+        || Tables.prohibitionNonAsciiControl(cp)
+        || Tables.prohibitionPrivateUse(cp)
+        || Tables.prohibitionNonCharacterCodePoints(cp)
+        || Tables.prohibitionSurrogateCodes(cp)
+        || Tables.prohibitionInappropriatePlainText(cp)
+        || Tables.prohibitionInappropriateCanonicalRepresentation(cp)
+        || Tables.prohibitionChangeDisplayProperties(cp)
+        || Tables.prohibitionTaggingCharacters(cp);
+  }
+
+  private static boolean isRemovedBeforeTheCheck(int cp) {
+    // U+0340 and U+0341 are normalized to U+0300 and U+0301
+    return Tables.mapToNothing(cp) || cp == 0x0340 || cp == 0x0341;
+  }
+
+  @Test
+  void profileCannotBeModified() {
+    assertThrows(UnsupportedOperationException.class,
+        () -> saslPrep.profile().remove(Option.FORBID_ASCII_CONTROL));
+    assertThrows(IllegalArgumentException.class, () -> saslPrep.prepareStored("\u0007"));
+  }
+
+  @Test
+  void returnsNewArray() {
+    char[] ascii = "pencil ~!".toCharArray();
+    assertArrayEquals(ascii, saslPrep.prepareStored(ascii));
+    assertNotSame(ascii, saslPrep.prepareStored(ascii));
+    assertNotSame(ascii, saslPrep.prepareQuery(ascii));
+    char[] latin = "contrase\u00F1a".toCharArray();
+    assertArrayEquals(latin, saslPrep.prepareStored(latin));
+    assertNotSame(latin, saslPrep.prepareStored(latin));
+  }
+
+  @Test
+  void nullArray() {
+    assertThrows(NullPointerException.class, () -> saslPrep.prepareStored((char[]) null));
+    assertThrows(NullPointerException.class, () -> saslPrep.prepareQuery((char[]) null));
+  }
+
   @ParameterizedTest
-  @ValueSource(strings = { "\u200B\u200C\u200D\u034F", "\uFEFF" })
+  @ValueSource(strings = { "\u200C\u200D\u034F", "\uFEFF" })
   @EmptySource
   void testEmptyMap(String string) {
     String stored = saslPrep.prepareStored(string);
