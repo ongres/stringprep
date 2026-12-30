@@ -4,6 +4,32 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### :boom: Behavior changes
+
+These changes affect the result for some uncommon characters. A credential created by a previous version of this library from a user name or password that contains them could stop matching, and may need to be reset.
+
+- The code points unassigned in Unicode 3.2 are now rejected in "stored strings" before the normalization, and are not normalized in "queries". Previously 698 code points like `U+1F130` or `U+1D31` were accepted because `java.text.Normalizer` uses a newer version of Unicode that maps them to other characters. The result no longer depends on the Unicode version of the running JDK.
+- `SASLprep` maps `U+200B` (ZERO WIDTH SPACE) to a space, the same as PostgreSQL. Previously it was removed.
+- The mapping of `Option.ADDITIONAL_MAPPING` takes precedence over `Option.MAP_TO_NOTHING` and the case-folding options. Previously it was ignored if a case-folding option was set.
+- `SASLprep.profile()` and `Nameprep.profile()` return an unmodifiable set.
+
+### :bug: Bug Fixes
+
+- `Nameprep` could return uppercase characters, now the result is always case-folded.
+- Reject the unpaired surrogates of the input, two of them could be joined if the characters between them were mapped to nothing.
+- Accept a `Profile` that returns an empty set that is not an `EnumSet`.
+
+### :lock: Security
+
+- The `char[]` methods of `SASLprep` don't copy the printable US-ASCII strings to any other object than the returned array.
+- The intermediate arrays are zeroed out also when the string is rejected.
+- Document that the clearing of non-ASCII strings is a best effort, that the prepared string can be empty, and that the length of untrusted input should be limited.
+
+### :rocket: Performance
+
+- Avoid the normalization of US-ASCII strings, and don't normalize twice.
+- Reduce the number of table lookups.
+
 ## [2.4] - 2026-06-04
 
 ### :bug: Bug Fixes
